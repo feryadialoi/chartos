@@ -19,7 +19,7 @@ description: Draw dashboard panels as true color charts in the terminal with the
 curl -fsSL https://raw.githubusercontent.com/feryadialoi/chartos/main/install.sh | sh
 ```
 
-Needs Rust (`cargo`). Check with `command -v chartos` before installing.
+Needs Rust (`cargo`). Check with `command -v chartos` before installing. `chartos update` installs the latest version (`--check` only reports), `chartos uninstall` removes it and its skills; run either only when the user asks.
 
 ## Options
 

@@ -1,6 +1,7 @@
 mod color;
 mod heatmap;
 mod histogram;
+mod install;
 mod kitty;
 mod pixel;
 mod source;
@@ -107,10 +108,30 @@ enum Cmd {
         #[arg(long)]
         once: bool,
     },
+    /// Install the latest chartos from GitHub, and its agent skills where they are installed.
+    Update {
+        /// Only say whether a newer version exists.
+        #[arg(long)]
+        check: bool,
+        /// Reinstall even when up to date, or when chartos was not installed from GitHub.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove chartos and its agent skills.
+    Uninstall {
+        /// Do not ask for confirmation.
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Update { check, force } => return install::update(check, force),
+        Cmd::Uninstall { yes } => return install::uninstall(yes),
+        _ => {}
+    }
     let mut source = open_source(&cli)?;
 
     match cli.cmd {
@@ -147,6 +168,7 @@ fn main() -> Result<()> {
             }
             run_live(source, app, from, to)
         }
+        Cmd::Update { .. } | Cmd::Uninstall { .. } => unreachable!("handled before a source is opened"),
     }
 }
 

@@ -59,8 +59,8 @@ if [ "$BINARY" = 1 ]; then
       cargo install --locked --git "$REPO" --branch "$REF"
     fi
   fi
-  bin="${CARGO_HOME:-$HOME/.cargo}/bin"
-  say "installed $(command -v chartos 2>/dev/null || echo "$bin/chartos")"
+  bin="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin"
+  say "installed $bin/chartos"
   case ":$PATH:" in *":$bin:"*) ;; *) say "add $bin to PATH" ;; esac
 fi
 

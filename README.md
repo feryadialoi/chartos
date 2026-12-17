@@ -1,23 +1,28 @@
+<div align="center">
+
 # ChartOS
 
-Dashboards drawn in the terminal, in 24-bit color, as text or as pixels.
+**Dashboards in your terminal: Grafana, Claude Code usage, or JSON from any program, drawn as 24-bit text or as real pixels.**
 
-ChartOS draws histograms, heatmaps, stats and time series from any data source: Grafana (the default), Claude Code token usage, or JSON from any program. Charts are drawn with [ratatui](https://ratatui.rs), or as pixels through the kitty graphics protocol.
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
+![Kitty graphics](https://img.shields.io/badge/kitty%20graphics-pixel%20charts-purple)
 
-```
-┌ ChartOS dev / Latency histogram (last 5m) ─────────────────────────────┐
-│                              4.4k                                      │
-│                           █████████                                    │
-│                    3.6k   █████████                                    │
-│                 ▁▁▁▁▁▁▁▁▁ █████████    2.2k                            │
-│                 █████████ █████████ ▂▂▂▂▂▂▂▂▂    1.9k                  │
-│        2.2k     █████████ █████████ █████████ ▂▂▂▂▂▂▂▂▂                │
-│     ▆▆▆▆▆▆▆▆▆   █████████ █████████ █████████ █████████                │
-│                                  ▲                   ▲      ▲          │
-│      50ms         100ms     250ms     500ms       1s      2.5s     5s  │
-└ n=17k ▲ p50 149ms  ▲ p95 2.05s  ▲ p99 4.27s  ──────────────────────────┘
-updated 2s ago · every 5s · r refresh · q quit
-```
+[Install](#install) · [Sources](#sources) · [Pixel charts](#pixel-charts-kitty-graphics-protocol) · [Usage](#usage) · [Agent skill](#agent-skill)
+
+<img src="docs/pixel-charts.png" alt="Histogram, heatmap, time series and stat panels drawn as pixels in Rex" width="900">
+
+</div>
+
+## What it does
+
+| | |
+|---|---|
+| 📊 **Four chart types** | Histograms with p50, p95 and p99 markers, heatmaps, time series and big-number stats |
+| 🔌 **Any data** | Grafana dashboards (any datasource Grafana can query), Claude Code token usage and limits, or JSON written by any script |
+| 🖼️ **Pixels or text** | Anti-aliased pixel charts through the kitty graphics protocol, or 24-bit text charts in any terminal; `g` switches live |
+| ⚡ **Light on the wire** | Only the chart tiles whose pixels changed are re-sent: about 20 KB per refresh instead of the full chart, which matters over SSH |
+| 🔁 **Live** | Panels refresh on a timer; a JSON file is read again on every refresh, so a script that rewrites it gives a live chart |
+| 🤖 **Agent skill** | Teaches Claude Code, Codex, OpenCode and Pi to chart numbers instead of writing plotting scripts |
 
 ## Install
 
@@ -35,9 +40,21 @@ curl -fsSL https://raw.githubusercontent.com/feryadialoi/chartos/main/install.sh
 
 Pass flags with `sh -s --`, for example `... | sh -s -- --skill`. From a clone, `./install.sh` builds the local checkout.
 
+### Update and uninstall
+
+```sh
+chartos update            # install the latest main from GitHub, and refresh installed skills
+chartos update --check    # only say whether a newer version exists
+chartos uninstall         # remove chartos and its skills, after asking (--yes to skip)
+```
+
+`chartos update` compares the commit cargo recorded at install time with the latest commit on `main`, and when they differ runs `install.sh` into the same install root. Skills are refreshed only if a skill folder already exists. A chartos built from a local checkout is not replaced unless you pass `--force`.
+
+`chartos uninstall` lists what it removes first: the binary (through `cargo uninstall`, so cargo's record is cleaned too) and the skill folders in `~/.claude/skills/chartos` and `~/.agents/skills/chartos`.
+
 ## Agent skill
 
-`skills/chartos/SKILL.md` teaches a coding agent (Claude Code and others that read `SKILL.md`) how to find panels, take `--once` snapshots instead of blocking on the live view, and report quantiles from the footer.
+`skills/chartos/SKILL.md` teaches a coding agent (Claude Code and others that read `SKILL.md`) how to find panels, take `--once` snapshots instead of blocking on the live view, report quantiles from the footer, and chart its own numbers through `--source json`.
 
 ## Quick start
 
@@ -59,14 +76,16 @@ cargo build --release
 ## Usage
 
 ```
-chartos [--url URL] [--token TOKEN | --token-file PATH] <command>
+chartos [--source grafana|claude|json] [--render auto|kitty|text] [--theme auto|dark|light] <command>
 
-chartos panels <dashboard-uid>                 List panels: id, type, title
-chartos panel <dashboard-uid> <panel-id>       Draw one panel, refreshing live
+chartos panels <dashboard>                     List panels: id, type, title
+chartos panel <dashboard> <panel-id>           Draw one panel, refreshing live
     --from now-30m      Start of the time range (any Grafana time string)
     --to now            End of the time range
     --refresh 10s       Refresh interval: ms, s, m or h
     --once              Draw one frame below the prompt and exit
+chartos update [--check] [--force]             Install the latest version
+chartos uninstall [--yes]                      Remove chartos and its skills
 ```
 
 | Option | Environment | Default |
@@ -179,6 +198,7 @@ Stop the stack with `docker compose down` from `dev/`.
 | `src/heatmap.rs` | Bucket counts over time |
 | `src/view.rs` | Text widgets: histogram, heatmap, stat, timeseries |
 | `src/pixel.rs` | Pixel charts for the kitty graphics protocol |
+| `src/install.rs` | `chartos update` and `chartos uninstall` |
 | `src/kitty/` | Kitty protocol probe, uploads, Unicode placeholders, changed-tile diff |
 | `src/color.rs` | Gradients, palette, 256-color fallback |
 | `tests/fixtures/` | Real Grafana responses used by unit tests |
@@ -195,4 +215,3 @@ cargo clippy --all-targets
 - One command that lays out a whole dashboard using Grafana's grid positions
 - Dashboard template variables
 - Loki and log panels, tables
-- `--once` is untested in a real terminal
