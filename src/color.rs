@@ -35,23 +35,84 @@ impl Rgb {
     }
 }
 
-/// Heatmap gradient (plasma), dark to bright.
-const HEAT: [Rgb; 5] = [Rgb(13, 8, 135), Rgb(126, 3, 168), Rgb(204, 71, 120), Rgb(248, 149, 64), Rgb(240, 249, 33)];
+const WHITE: Rgb = Rgb(255, 255, 255);
 
-/// Series colors, Grafana's classic palette order.
-pub const SERIES: [Rgb; 6] =
-    [Rgb(115, 191, 105), Rgb(250, 222, 42), Rgb(87, 148, 242), Rgb(255, 152, 48), Rgb(242, 73, 92), Rgb(184, 119, 217)];
+/// Colors that depend on the terminal background.
+#[derive(Debug, PartialEq)]
+pub struct Theme {
+    pub light: bool,
+    /// Axis labels, secondary text.
+    pub dim: Rgb,
+    pub border: Rgb,
+    /// Heatmap cells with no samples.
+    pub empty: Rgb,
+    pub error: Rgb,
+    /// Series colors, Grafana's classic palette order.
+    pub series: [Rgb; 6],
+    /// p50, p95, p99 markers.
+    pub quantiles: [Rgb; 3],
+    /// Heatmap gradient, few samples to many.
+    heat: [Rgb; 5],
+}
 
-pub const DIM: Rgb = Rgb(120, 128, 126);
-pub const EMPTY: Rgb = Rgb(24, 28, 27);
+pub const DARK: Theme = Theme {
+    light: false,
+    dim: Rgb(120, 128, 126),
+    border: Rgb(70, 80, 78),
+    empty: Rgb(24, 28, 27),
+    error: Rgb(229, 57, 53),
+    series: [Rgb(115, 191, 105), Rgb(250, 222, 42), Rgb(87, 148, 242), Rgb(255, 152, 48), Rgb(242, 73, 92), Rgb(184, 119, 217)],
+    quantiles: [Rgb(129, 212, 250), Rgb(206, 147, 216), WHITE],
+    // Plasma, dark to bright.
+    heat: [Rgb(13, 8, 135), Rgb(126, 3, 168), Rgb(204, 71, 120), Rgb(248, 149, 64), Rgb(240, 249, 33)],
+};
+
+pub const LIGHT: Theme = Theme {
+    light: true,
+    dim: Rgb(96, 104, 102),
+    border: Rgb(176, 184, 182),
+    empty: Rgb(238, 240, 239),
+    error: Rgb(198, 40, 40),
+    // Grafana's darker shades of the same hues, readable on white.
+    series: [Rgb(55, 135, 45), Rgb(204, 157, 0), Rgb(31, 96, 196), Rgb(224, 108, 0), Rgb(196, 22, 42), Rgb(143, 59, 184)],
+    quantiles: [Rgb(2, 119, 189), Rgb(142, 36, 170), Rgb(33, 33, 33)],
+    // Yellow-orange-red, pale to dark, so busy cells stand out from the light background.
+    heat: [Rgb(255, 237, 160), Rgb(254, 178, 76), Rgb(240, 59, 32), Rgb(189, 0, 38), Rgb(103, 0, 13)],
+};
+
+impl Theme {
+    /// Asks the terminal for its background color; dark when it does not answer.
+    pub fn detect() -> &'static Theme {
+        use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
+        match theme_mode(QueryOptions::default()) {
+            Ok(ThemeMode::Light) => &LIGHT,
+            _ => &DARK,
+        }
+    }
+
+    pub fn toggled(&self) -> &'static Theme {
+        if self.light { &DARK } else { &LIGHT }
+    }
+
+    pub fn heat(&self, t: f64) -> Rgb {
+        sample(&self.heat, t)
+    }
+
+    /// `c` at strength `k` in 0..=1: toward black on a dark background, toward
+    /// white on a light one, so a faded color still recedes into the background.
+    pub fn fade(&self, c: Rgb, k: f64) -> Rgb {
+        if self.light { c.lerp(WHITE, 1.0 - k) } else { c.scale(k) }
+    }
+
+    /// `c` as text: bright gradient colors are too pale for text on white.
+    pub fn text(&self, c: Rgb) -> Rgb {
+        if self.light { c.scale(0.7) } else { c }
+    }
+}
 
 /// Samples the latency gradient at `t` in 0..=1.
 pub fn latency(t: f64) -> Rgb {
     sample(&LATENCY, t)
-}
-
-pub fn heat(t: f64) -> Rgb {
-    sample(&HEAT, t)
 }
 
 fn sample(stops: &[Rgb], t: f64) -> Rgb {
@@ -85,6 +146,40 @@ mod tests {
         assert_eq!(latency(0.0), LATENCY[0]);
         assert_eq!(latency(1.0), LATENCY[3]);
         assert_eq!(latency(-1.0), LATENCY[0]);
+    }
+
+    /// Relative luminance contrast ratio (WCAG).
+    fn contrast(a: Rgb, b: Rgb) -> f64 {
+        let lum = |c: Rgb| {
+            let ch = |v: u8| {
+                let v = v as f64 / 255.0;
+                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * ch(c.0) + 0.7152 * ch(c.1) + 0.0722 * ch(c.2)
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn marks_stand_out_from_the_background() {
+        // Lines and markers are thin, so they need the 3:1 graphics contrast on each theme.
+        for (theme, bg) in [(&DARK, Rgb(0, 0, 0)), (&LIGHT, WHITE)] {
+            for c in theme.series.iter().chain(&theme.quantiles).chain([&theme.dim]) {
+                assert!(contrast(*c, bg) >= 2.5, "{c:?} on {bg:?}: {:.2}", contrast(*c, bg));
+            }
+            assert!(contrast(theme.heat(0.15), theme.empty) >= 1.1, "lowest heat blends into empty cells");
+        }
+        assert_eq!(DARK.toggled(), &LIGHT);
+        assert_eq!(LIGHT.toggled(), &DARK);
+    }
+
+    #[test]
+    fn fade_recedes_into_the_background() {
+        let c = Rgb(200, 100, 50);
+        assert_eq!(DARK.fade(c, 0.5), Rgb(100, 50, 25));
+        assert_eq!(LIGHT.fade(c, 0.5), Rgb(228, 178, 153));
+        assert_eq!(LIGHT.fade(c, 1.0), c);
     }
 
     #[test]

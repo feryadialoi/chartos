@@ -1,6 +1,6 @@
 //! Prometheus classic histograms: cumulative `le` series to per-bucket counts and quantiles.
 
-use crate::grafana::Series;
+use crate::source::Series;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bucket {

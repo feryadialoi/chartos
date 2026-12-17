@@ -1,8 +1,8 @@
 //! Terminal widgets. Bars use eighth blocks for sub-cell height and a per-row
 //! true color gradient.
 
-use crate::color::{self, Rgb};
-use crate::grafana::Series;
+use crate::color::{self, Rgb, Theme};
+use crate::source::Series;
 use crate::heatmap::Heatmap;
 use crate::histogram::Histogram;
 use ratatui::buffer::Buffer;
@@ -24,6 +24,7 @@ pub struct HistogramView<'a> {
     pub hist: &'a Histogram,
     pub unit: Option<&'a str>,
     pub quantiles: &'a [Quantile],
+    pub theme: &'a Theme,
 }
 
 impl Widget for HistogramView<'_> {
@@ -44,7 +45,8 @@ impl Widget for HistogramView<'_> {
         let label_y = marker_y + 1;
 
         let max = self.hist.buckets.iter().map(|b| b.count).fold(0.0, f64::max);
-        let dim = Rgb(120, 128, 126).to_color();
+        let theme = self.theme;
+        let dim = theme.dim.to_color();
 
         for (i, b) in self.hist.buckets.iter().enumerate() {
             let x = left + i as u16 * span;
@@ -61,9 +63,9 @@ impl Widget for HistogramView<'_> {
                 } else {
                     continue;
                 };
-                // Darker at the base, brighter toward the top of the plot.
+                // Faded at the base, full color toward the top of the plot.
                 let shade = 0.55 + 0.45 * f64::from(row + 1) / f64::from(bars_rows);
-                let fg = base.scale(shade).to_color();
+                let fg = theme.fade(base, shade).to_color();
                 for dx in 0..bar_w {
                     buf[(x + dx, y)].set_symbol(symbol).set_style(Style::default().fg(fg));
                 }
@@ -71,7 +73,7 @@ impl Widget for HistogramView<'_> {
 
             let top_row = full + u16::from(part > 0);
             let count_y = (marker_y - 1).saturating_sub(top_row).max(area.y);
-            put_centered(buf, x, span, count_y, &compact(b.count), Style::default().fg(base.to_color()));
+            put_centered(buf, x, span, count_y, &compact(b.count), Style::default().fg(theme.text(base).to_color()));
             put_centered(buf, x, span, label_y, &fmt_bound(b.upper, self.unit), Style::default().fg(dim));
         }
 
@@ -90,6 +92,7 @@ impl Widget for HistogramView<'_> {
 pub struct HeatmapView<'a> {
     pub hm: &'a Heatmap,
     pub unit: Option<&'a str>,
+    pub theme: &'a Theme,
 }
 
 impl Widget for HeatmapView<'_> {
@@ -106,13 +109,14 @@ impl Widget for HeatmapView<'_> {
         let plot = Rect::new(area.x + axis_w, area.y, area.width - axis_w, area.height - 1);
         let px_rows = usize::from(plot.height) * 2;
         let max = hm.max();
-        let dim = Style::default().fg(color::DIM.to_color());
+        let theme = self.theme;
+        let dim = Style::default().fg(theme.dim.to_color());
 
         let pixel = |t: usize, p: usize| -> Rgb {
             let b = nb - 1 - (p * nb / px_rows).min(nb - 1);
             let v = hm.counts[t][b];
             // sqrt keeps the sparse tail visible next to the busy middle buckets.
-            if v <= 0.0 || max <= 0.0 { color::EMPTY } else { color::heat(0.15 + 0.85 * (v / max).sqrt()) }
+            if v <= 0.0 || max <= 0.0 { theme.empty } else { theme.heat(0.15 + 0.85 * (v / max).sqrt()) }
         };
         for x in 0..plot.width {
             let t = (usize::from(x) * nt / usize::from(plot.width)).min(nt - 1);
@@ -140,11 +144,12 @@ impl Widget for HeatmapView<'_> {
     }
 }
 
-/// Big digits for the number, the unit in normal text, a sparkline below.
+/// Big digits for the number, the unit in normal text, a sparkline below. A
+/// `caption` label on the series is shown dimmed under the number.
 pub struct StatView<'a> {
     pub series: &'a Series,
     pub unit: Option<&'a str>,
-    pub color: Rgb,
+    pub theme: &'a Theme,
 }
 
 impl Widget for StatView<'_> {
@@ -153,46 +158,60 @@ impl Widget for StatView<'_> {
             buf.set_string(area.x, area.y, "no data", Style::default());
             return;
         };
+        let theme = self.theme;
+        let color = theme.series[0];
         let text = fmt_value(v, self.unit);
         let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(text.len());
         let (num, suffix) = text.split_at(split);
         let big_w: u16 = num.chars().map(|c| if c == '.' { 2 } else { 4 }).sum();
         let total_w = big_w + suffix.chars().count() as u16;
 
-        let spark_h = area.height.saturating_sub(6).min(area.height / 2);
+        let caption = self.series.labels.get("caption");
+        // Digits are 5 rows; a caption adds a blank row and its own.
+        let block_h = if caption.is_some() { 7 } else { 5 };
+        let spark_h = area.height.saturating_sub(block_h + 1).min(area.height / 2);
         if area.height >= 5 && area.width >= total_w {
             let x0 = area.x + (area.width - total_w) / 2;
-            let y0 = area.y + (area.height - spark_h).saturating_sub(5) / 2;
+            let y0 = area.y + (area.height - spark_h).saturating_sub(block_h) / 2;
             let mut x = x0;
             for c in num.chars() {
                 let glyph = big_glyph(c);
                 for (dy, line) in glyph.iter().enumerate() {
                     // Top of the digits brightest, fading toward the base.
-                    let shade = self.color.scale(1.0 - 0.1 * dy as f64).to_color();
+                    let shade = theme.fade(color, 1.0 - 0.1 * dy as f64).to_color();
                     buf.set_string(x, y0 + dy as u16, line, Style::default().fg(shade));
                 }
                 x += glyph[0].chars().count() as u16 + 1;
             }
-            buf.set_string(x, y0 + 4, suffix, Style::default().fg(self.color.to_color()).add_modifier(Modifier::BOLD));
+            buf.set_string(x, y0 + 4, suffix, Style::default().fg(color.to_color()).add_modifier(Modifier::BOLD));
+            if let Some(caption) = caption
+                && y0 + 6 < area.y + area.height - spark_h
+            {
+                put_centered(buf, area.x, area.width, y0 + 6, caption, Style::default().fg(theme.dim.to_color()));
+            }
         } else {
-            let style = Style::default().fg(self.color.to_color()).add_modifier(Modifier::BOLD);
+            let style = Style::default().fg(color.to_color()).add_modifier(Modifier::BOLD);
             put_centered(buf, area.x, area.width, area.y + area.height / 2, &text, style);
         }
 
         if spark_h >= 2 {
             let spark = Rect::new(area.x, area.y + area.height - spark_h, area.width, spark_h);
             let values: Vec<f64> = self.series.points.iter().map(|p| p.1).collect();
-            sparkline(buf, spark, &values, self.color);
+            // A percent has a fixed scale; anything else fits its own range.
+            let fixed = (self.unit == Some("percent")).then_some((0.0, 100.0));
+            sparkline(buf, spark, &values, fixed, color, theme);
         }
     }
 }
 
 /// Filled area sparkline: values resampled to the width, eighth-block tops, faded fill.
-fn sparkline(buf: &mut Buffer, area: Rect, values: &[f64], base: Rgb) {
+/// `bounds` pins the scale; without it the scale fits the values.
+fn sparkline(buf: &mut Buffer, area: Rect, values: &[f64], bounds: Option<(f64, f64)>, base: Rgb, theme: &Theme) {
     if values.is_empty() {
         return;
     }
-    let (lo, hi) = values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let (lo, hi) = bounds
+        .unwrap_or_else(|| values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v))));
     let range = (hi - lo).max(f64::EPSILON);
     for x in 0..area.width {
         let v = values[(usize::from(x) * values.len() / usize::from(area.width)).min(values.len() - 1)];
@@ -210,17 +229,22 @@ fn sparkline(buf: &mut Buffer, area: Rect, values: &[f64], base: Rgb) {
             let shade = 0.25 + 0.5 * f64::from(row + 1) / f64::from(area.height);
             buf[(area.x + x, area.y + area.height - 1 - row)]
                 .set_symbol(symbol)
-                .set_style(Style::default().fg(base.scale(shade).to_color()));
+                .set_style(Style::default().fg(theme.fade(base, shade).to_color()));
         }
     }
 }
 
 /// Braille line chart, one dataset per series.
-pub fn timeseries<'a>(series: &'a [Series], data: &'a [Vec<(f64, f64)>], unit: Option<&str>) -> Chart<'a> {
+pub fn timeseries<'a>(
+    series: &'a [Series],
+    data: &'a [Vec<(f64, f64)>],
+    unit: Option<&str>,
+    theme: &Theme,
+) -> Chart<'a> {
     let (t0, t1) = data.iter().flatten().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
     let y_max = data.iter().flatten().map(|p| p.1).fold(0.0, f64::max) * 1.1;
     let y_max = if y_max > 0.0 { y_max } else { 1.0 };
-    let dim = Style::default().fg(color::DIM.to_color());
+    let dim = Style::default().fg(theme.dim.to_color());
     let datasets = series
         .iter()
         .zip(data)
@@ -230,7 +254,7 @@ pub fn timeseries<'a>(series: &'a [Series], data: &'a [Vec<(f64, f64)>], unit: O
                 .name(s.name.clone())
                 .marker(Marker::Braille)
                 .graph_type(GraphType::Line)
-                .style(Style::default().fg(color::SERIES[i % color::SERIES.len()].to_color()))
+                .style(Style::default().fg(theme.series[i % theme.series.len()].to_color()))
                 .data(d)
         })
         .collect();
@@ -245,7 +269,7 @@ pub fn timeseries<'a>(series: &'a [Series], data: &'a [Vec<(f64, f64)>], unit: O
         .hidden_legend_constraints((Constraint::Ratio(1, 1), Constraint::Ratio(1, 1)))
 }
 
-fn time_axis(buf: &mut Buffer, x: u16, width: u16, y: u16, times: &[i64], style: Style) {
+pub(crate) fn time_axis(buf: &mut Buffer, x: u16, width: u16, y: u16, times: &[i64], style: Style) {
     let (Some(first), Some(last)) = (times.first(), times.last()) else { return };
     let left = fmt_age(last - first);
     let right = "now";
@@ -270,7 +294,7 @@ pub fn fmt_age(ms: i64) -> String {
     }
 }
 
-fn big_glyph(c: char) -> [&'static str; 5] {
+pub(crate) fn big_glyph(c: char) -> [&'static str; 5] {
     match c {
         '0' => ["███", "█ █", "█ █", "█ █", "███"],
         '1' => ["██ ", " █ ", " █ ", " █ ", "███"],
@@ -304,7 +328,7 @@ pub fn compact(v: f64) -> String {
     }
 }
 
-/// Formats a value in the panel unit. Only seconds get special handling for now.
+/// Formats a value in the panel unit: seconds, requests per second, percent and plain counts.
 pub fn fmt_value(v: f64, unit: Option<&str>) -> String {
     match unit {
         Some("s") => {
@@ -317,12 +341,20 @@ pub fn fmt_value(v: f64, unit: Option<&str>) -> String {
                 format!("{}µs", trim(v * 1e6, 0))
             }
         }
+        // Plain counts: 950, 1.2k, 3.4M.
+        Some("short") => match v.abs() {
+            a if a >= 1e9 => format!("{}B", trim(v / 1e9, 1)),
+            a if a >= 1e6 => format!("{}M", trim(v / 1e6, 1)),
+            a if a >= 1e3 => format!("{}k", trim(v / 1e3, 1)),
+            _ => trim(v, 0),
+        },
+        Some("percent") => format!("{}%", trim(v, if v.abs() >= 10.0 { 0 } else { 1 })),
         Some("reqps") => format!("{} req/s", trim(v, if v >= 10.0 { 0 } else { 1 })),
         _ => trim(v, 3),
     }
 }
 
-fn fmt_bound(upper: f64, unit: Option<&str>) -> String {
+pub(crate) fn fmt_bound(upper: f64, unit: Option<&str>) -> String {
     if upper.is_infinite() { "+Inf".into() } else { fmt_value(upper, unit) }
 }
 
@@ -357,6 +389,11 @@ mod tests {
         assert_eq!(fmt_age(90_000), "-90s");
         assert_eq!(fmt_age(3 * 3_600_000), "-3h");
         assert_eq!(fmt_value(61.4, Some("reqps")), "61 req/s");
+        assert_eq!(fmt_value(950.0, Some("short")), "950");
+        assert_eq!(fmt_value(45.0, Some("percent")), "45%");
+        assert_eq!(fmt_value(2.0, Some("percent")), "2%");
+        assert_eq!(fmt_value(1_000.0, Some("short")), "1k");
+        assert_eq!(fmt_value(3_456_789.0, Some("short")), "3.5M");
     }
 
     #[test]
@@ -364,12 +401,29 @@ mod tests {
         let hm = Heatmap { bounds: vec![0.1, 1.0], times: vec![0, 60_000], counts: vec![vec![0.0, 4.0], vec![0.0, 4.0]] };
         let area = Rect::new(0, 0, 20, 3);
         let mut buf = Buffer::empty(area);
-        HeatmapView { hm: &hm, unit: Some("s") }.render(area, &mut buf);
-        let cell = &buf[(10, 0)];
-        assert_eq!(cell.symbol(), "▀");
-        // Top half is the 1s bucket (busy), bottom row's lower half is the empty 100ms bucket.
-        assert_ne!(cell.fg, color::EMPTY.to_color());
-        assert_eq!(buf[(10, 1)].bg, color::EMPTY.to_color());
+        for theme in [&color::DARK, &color::LIGHT] {
+            HeatmapView { hm: &hm, unit: Some("s"), theme }.render(area, &mut buf);
+            let cell = &buf[(10, 0)];
+            assert_eq!(cell.symbol(), "▀");
+            // Top half is the 1s bucket (busy), bottom row's lower half is the empty 100ms bucket.
+            assert_eq!(cell.fg, theme.heat(1.0).to_color());
+            assert_eq!(buf[(10, 1)].bg, theme.empty.to_color());
+        }
+    }
+
+    #[test]
+    fn light_theme_fades_bars_toward_white() {
+        let hist = Histogram { buckets: vec![Bucket { upper: 0.1, count: 10.0 }] };
+        let area = Rect::new(0, 0, 10, 7);
+        let fg = |theme| {
+            let mut buf = Buffer::empty(area);
+            HistogramView { hist: &hist, unit: Some("s"), quantiles: &[], theme }.render(area, &mut buf);
+            buf[(0, 4)].fg // bottom bar row: the most faded
+        };
+        let base = color::latency(0.0);
+        assert_eq!(fg(&color::DARK), color::DARK.fade(base, 0.55 + 0.45 / 4.0).to_color());
+        assert_eq!(fg(&color::LIGHT), color::LIGHT.fade(base, 0.55 + 0.45 / 4.0).to_color());
+        assert_ne!(fg(&color::DARK), fg(&color::LIGHT));
     }
 
     #[test]
@@ -377,12 +431,29 @@ mod tests {
         let s = Series { name: "x".into(), labels: Default::default(), points: vec![(0, 1.0), (1, 2.0)] };
         let area = Rect::new(0, 0, 30, 12);
         let mut buf = Buffer::empty(area);
-        StatView { series: &s, unit: Some("s"), color: color::SERIES[0] }.render(area, &mut buf);
+        StatView { series: &s, unit: Some("s"), theme: &color::DARK }.render(area, &mut buf);
         let text: String = (0..area.height)
             .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
             .collect();
         assert!(text.contains("███"), "{text}");
         assert!(text.contains('s'));
+    }
+
+    #[test]
+    fn stat_shows_caption() {
+        let s = Series {
+            name: "x".into(),
+            labels: [("caption".to_string(), "resets in 2h 10m".to_string())].into(),
+            points: vec![(0, 45.0)],
+        };
+        let area = Rect::new(0, 0, 30, 14);
+        let mut buf = Buffer::empty(area);
+        StatView { series: &s, unit: Some("percent"), theme: &color::DARK }.render(area, &mut buf);
+        let text: String = (0..area.height)
+            .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
+            .collect();
+        assert!(text.contains("resets in 2h 10m"), "{text}");
+        assert!(text.contains('%'));
     }
 
     #[test]
@@ -392,7 +463,7 @@ mod tests {
         };
         let area = Rect::new(0, 0, 20, 7); // 4 bar rows
         let mut buf = Buffer::empty(area);
-        HistogramView { hist: &hist, unit: Some("s"), quantiles: &[] }.render(area, &mut buf);
+        HistogramView { hist: &hist, unit: Some("s"), quantiles: &[], theme: &color::DARK }.render(area, &mut buf);
         let col = |x: u16| (1..5).map(|y| buf[(x, y)].symbol().to_string()).collect::<Vec<_>>().join("");
         // n=2, gap=1: bars are 9 wide at x=0..9 and x=10..19.
         assert_eq!(col(0), "████");

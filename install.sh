@@ -7,7 +7,8 @@
 # Run from a clone (./install.sh) to build the local checkout instead of the remote.
 #
 # Options:
-#   --skill          Also install the agent skill to $SKILL_DIR (default ~/.claude/skills/chartos)
+#   --skill          Also install the agent skill to ~/.claude/skills/chartos (Claude Code) and
+#                    ~/.agents/skills/chartos (Codex, OpenCode, Pi); SKILL_DIR=dir picks one folder
 #   --skill-only     Install only the agent skill
 #   --ref REF        Git branch or tag to install from (default main)
 set -eu
@@ -17,7 +18,7 @@ RAW="https://raw.githubusercontent.com/feryadialoi/chartos"
 REF="main"
 SKILL=0
 BINARY=1
-SKILL_DIR="${SKILL_DIR:-$HOME/.claude/skills/chartos}"
+SKILL_DIRS="${SKILL_DIR:-$HOME/.claude/skills/chartos $HOME/.agents/skills/chartos}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -64,11 +65,13 @@ if [ "$BINARY" = 1 ]; then
 fi
 
 if [ "$SKILL" = 1 ]; then
-  mkdir -p "$SKILL_DIR"
-  if [ -n "$LOCAL" ]; then
-    cp "$LOCAL/skills/chartos/SKILL.md" "$SKILL_DIR/SKILL.md"
-  else
-    curl -fsSL "$RAW/$REF/skills/chartos/SKILL.md" -o "$SKILL_DIR/SKILL.md"
-  fi
-  say "skill installed to $SKILL_DIR"
+  for dir in $SKILL_DIRS; do
+    mkdir -p "$dir"
+    if [ -n "$LOCAL" ]; then
+      cp "$LOCAL/skills/chartos/SKILL.md" "$dir/SKILL.md"
+    else
+      curl -fsSL "$RAW/$REF/skills/chartos/SKILL.md" -o "$dir/SKILL.md"
+    fi
+    say "skill installed to $dir"
+  done
 fi

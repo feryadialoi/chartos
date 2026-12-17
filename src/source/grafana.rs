@@ -1,5 +1,6 @@
 //! Grafana HTTP API client: dashboards and the unified `/api/ds/query` endpoint.
 
+use super::{Dashboard, Kind, Panel, Series, Source};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,46 +14,43 @@ pub struct Client {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Dashboard {
-    pub uid: String,
-    pub title: String,
+struct RawDashboard {
+    uid: String,
+    title: String,
     #[serde(default)]
-    pub panels: Vec<Panel>,
+    panels: Vec<RawPanel>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Panel {
-    pub id: u32,
+struct RawPanel {
+    id: u32,
     #[serde(rename = "type")]
-    pub kind: String,
+    kind: String,
     #[serde(default)]
-    pub title: String,
+    title: String,
     /// Kept as raw JSON: each target is sent back to `/api/ds/query` unchanged.
     #[serde(default)]
-    pub targets: Vec<Value>,
+    targets: Vec<Value>,
     #[serde(default, rename = "fieldConfig")]
-    pub field_config: Value,
+    field_config: Value,
 }
 
-impl Panel {
-    pub fn unit(&self) -> Option<&str> {
-        self.field_config.pointer("/defaults/unit")?.as_str()
+impl RawPanel {
+    fn into_panel(self) -> Panel {
+        // Prometheus histograms name their unit; fall back to it when the panel sets none.
+        let unit = self.field_config.pointer("/defaults/unit").and_then(Value::as_str).map(str::to_string).or_else(|| {
+            let seconds = self.targets.iter().any(|t| t["expr"].as_str().unwrap_or("").contains("_seconds"));
+            seconds.then(|| "s".to_string())
+        });
+        let kind = Kind::from_name(&self.kind);
+        Panel { id: self.id, kind, title: self.title, unit, query: Value::Array(self.targets) }
     }
 }
 
-/// One numeric series from a data frame.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Series {
-    pub name: String,
-    pub labels: BTreeMap<String, String>,
-    /// (unix millis, value); null values are dropped.
-    pub points: Vec<(i64, f64)>,
-}
-
-impl Series {
-    pub fn last(&self) -> Option<f64> {
-        self.points.last().map(|p| p.1)
-    }
+/// Parses the body of `GET /api/dashboards/uid/:uid`.
+pub fn parse_dashboard(body: &Value) -> Result<Dashboard> {
+    let raw: RawDashboard = serde_json::from_value(body["dashboard"].clone()).context("parse dashboard")?;
+    Ok(Dashboard { id: raw.uid, title: raw.title, panels: raw.panels.into_iter().map(RawPanel::into_panel).collect() })
 }
 
 impl Client {
@@ -66,19 +64,27 @@ impl Client {
             http,
         })
     }
+}
 
-    pub fn dashboard(&self, uid: &str) -> Result<Dashboard> {
+impl Source for Client {
+    fn default_from(&self) -> &'static str {
+        "now-30m"
+    }
+
+    fn dashboard(&self, uid: &str) -> Result<Dashboard> {
         let url = format!("{}/api/dashboards/uid/{uid}", self.base);
         let resp = self.http.get(&url).bearer_auth(&self.token).send()?;
         let body: Value = check(resp).with_context(|| format!("GET {url}"))?;
-        serde_json::from_value(body["dashboard"].clone()).context("parse dashboard")
+        parse_dashboard(&body)
     }
 
     /// Runs every target of the panel over `from`..`to` (Grafana time strings such as `now-30m`).
-    pub fn query_panel(&self, panel: &Panel, from: &str, to: &str, width: u32) -> Result<Vec<Series>> {
+    fn query(&mut self, panel: &Panel, from: &str, to: &str, width: u32) -> Result<Vec<Series>> {
         let queries: Vec<Value> = panel
-            .targets
-            .iter()
+            .query
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter(|t| !t["hide"].as_bool().unwrap_or(false))
             .map(|t| {
                 let mut q = t.clone();
@@ -167,12 +173,13 @@ mod tests {
 
     #[test]
     fn parses_dashboard_panels() {
-        let body = fixture("dashboard.json");
-        let dash: Dashboard = serde_json::from_value(body["dashboard"].clone()).unwrap();
-        assert_eq!(dash.uid, "chartos-dev");
-        let kinds: Vec<&str> = dash.panels.iter().map(|p| p.kind.as_str()).collect();
-        assert_eq!(kinds, ["stat", "stat", "timeseries", "timeseries", "bargauge", "heatmap"]);
-        assert_eq!(dash.panels[0].unit(), Some("s"));
+        let dash = parse_dashboard(&fixture("dashboard.json")).unwrap();
+        assert_eq!(dash.id, "chartos-dev");
+        let kinds: Vec<&str> = dash.panels.iter().map(|p| p.kind.name()).collect();
+        assert_eq!(kinds, ["stat", "stat", "timeseries", "timeseries", "histogram", "heatmap"]);
+        assert_eq!(dash.panels[0].unit.as_deref(), Some("s"));
+        // No unit set on the histogram panel: inferred from the `_seconds` metric name.
+        assert_eq!(dash.panels[4].unit.as_deref(), Some("s"));
     }
 
     #[test]

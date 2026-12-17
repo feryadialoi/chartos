@@ -1,6 +1,6 @@
 //! Prometheus histogram over time: cumulative `le` series to a bucket x time count grid.
 
-use crate::grafana::Series;
+use crate::source::Series;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq)]
