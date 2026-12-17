@@ -132,7 +132,7 @@ impl Tiles {
 
 /// tiny-skia keeps premultiplied alpha; kitty's `f=32` wants straight alpha.
 fn demultiply(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         if a != 0 && a != 255 {
             for c in &mut px[..3] {

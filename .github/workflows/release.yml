@@ -103,12 +103,12 @@ jobs:
           - name: linux-aarch64
             targets: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-          # Hosted macOS runners can wait 15 minutes or more for a machine, so zig links both
-          # Mac targets on Linux, which never waits.
+          # Both Mac targets on one macOS runner. Zig on Linux cannot link them: reqwest's TLS
+          # and proxy code needs Apple's Security, SystemConfiguration and CoreFoundation
+          # frameworks, which only the macOS SDK has.
           - name: mac
             targets: aarch64-apple-darwin x86_64-apple-darwin
-            os: ubuntu-24.04
-            zig: true
+            os: macos-15
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -120,14 +120,6 @@ jobs:
       - name: musl tools
         if: contains(matrix.targets, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: zig
-        if: matrix.zig
-        uses: mlugg/setup-zig@v2
-      - name: cargo-zigbuild
-        if: matrix.zig
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
@@ -136,10 +128,9 @@ jobs:
         env:
           CARGO_INCREMENTAL: "0"
           TAG: ${{ needs.version.outputs.tag }}
-          BUILD: ${{ matrix.zig && 'zigbuild' || 'build' }}
         run: |
           for t in ${{ matrix.targets }}; do
-            CHARTOS_VERSION="${TAG#v}" cargo $BUILD --locked --release --bin chartos --target "$t"
+            CHARTOS_VERSION="${TAG#v}" cargo build --locked --release --bin chartos --target "$t"
           done
       # The archive holds the binary and the agent skill of the same commit.
       - name: Package
@@ -149,7 +140,8 @@ jobs:
             cp "target/$t/release/chartos" "pkg-$t/"
             cp skills/chartos/SKILL.md "pkg-$t/skills/chartos/"
             tar -czf "chartos-$t.tar.gz" -C "pkg-$t" chartos skills
-            sha256sum "chartos-$t.tar.gz" > "chartos-$t.tar.gz.sha256"
+            if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+            $sum "chartos-$t.tar.gz" > "chartos-$t.tar.gz.sha256"
           done
       - uses: actions/upload-artifact@v4
         with:
