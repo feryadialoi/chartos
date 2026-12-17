@@ -1,0 +1,178 @@
+# Prebuilt chartos binaries, so installing needs no Rust toolchain.
+#
+# Each target is compiled once, in release mode, while the tests run beside the builds. On a
+# pull request that is all, to show it builds and passes. On main the binaries become the latest
+# GitHub release, which install.sh and `chartos update` download; a push whose tests fail is not
+# released.
+#
+# Every push to main is a release: the next patch version after the newest v* tag, or the
+# crate's version when there is none or it is ahead of that tag (bump Cargo.toml's version to
+# start a new minor or major line). The workflow creates the tag; nobody tags by hand.
+name: release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push makes an older pull request run pointless. On main every run is a release of its
+# own (its own group): none waits for another and none is cancelled. Two runs at once cannot take
+# the same version, because the version job reserves its tag first.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+          # Only main's runs write the cache; a pull request reads it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo test --locked
+
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: next
+        env:
+          RELEASE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: |
+          # On main the tag is pushed at once, before anything is built: a push fails when the tag
+          # exists (another run took it), and then the next number is tried.
+          for try in 1 2 3 4 5; do
+            git fetch --quiet --tags --force
+            last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+            crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+            newest=$(printf '%s\n%s\n' "${last#v}" "$crate" | sort -V | tail -n 1)
+            if [ -z "$last" ] || { [ "$newest" = "$crate" ] && [ "$crate" != "${last#v}" ]; }; then
+              tag="v$crate"
+            else
+              IFS=. read -r major minor patch <<< "${last#v}"
+              tag="v$major.$minor.$((patch + 1))"
+            fi
+            if [ "$RELEASE" != true ]; then
+              break
+            fi
+            git tag "$tag" "$GITHUB_SHA"
+            if git push --quiet origin "refs/tags/$tag"; then
+              break
+            fi
+            git tag -d "$tag" >/dev/null
+            tag=""
+          done
+          [ -n "$tag" ] || { echo "could not reserve a version tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl: one static binary for any Linux, whatever its glibc.
+          - name: linux-x86_64
+            targets: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - name: linux-aarch64
+            targets: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          # Hosted macOS runners can wait 15 minutes or more for a machine, so zig links both
+          # Mac targets on Linux, which never waits.
+          - name: mac
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            os: ubuntu-24.04
+            zig: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.targets }}
+      - name: musl tools
+        if: contains(matrix.targets, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: zig
+        if: matrix.zig
+        uses: mlugg/setup-zig@v2
+      - name: cargo-zigbuild
+        if: matrix.zig
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        env:
+          CARGO_INCREMENTAL: "0"
+          TAG: ${{ needs.version.outputs.tag }}
+          BUILD: ${{ matrix.zig && 'zigbuild' || 'build' }}
+        run: |
+          for t in ${{ matrix.targets }}; do
+            CHARTOS_VERSION="${TAG#v}" cargo $BUILD --locked --release --bin chartos --target "$t"
+          done
+      # The archive holds the binary and the agent skill of the same commit.
+      - name: Package
+        run: |
+          for t in ${{ matrix.targets }}; do
+            mkdir -p "pkg-$t/skills/chartos"
+            cp "target/$t/release/chartos" "pkg-$t/"
+            cp skills/chartos/SKILL.md "pkg-$t/skills/chartos/"
+            tar -czf "chartos-$t.tar.gz" -C "pkg-$t" chartos skills
+            sha256sum "chartos-$t.tar.gz" > "chartos-$t.tar.gz.sha256"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chartos-${{ matrix.name }}
+          path: chartos-*.tar.gz*
+          retention-days: 7
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [check, version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chartos-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: >-
+          gh release create "$TAG" dist/*
+          --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes --latest

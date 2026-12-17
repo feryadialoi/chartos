@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use view::{HeatmapView, HistogramView, Quantile, StatView};
 
 #[derive(Parser)]
-#[command(version, about = "Dashboards as true color charts in the terminal")]
+#[command(version = install::VERSION, about = "Dashboards as true color charts in the terminal")]
 struct Cli {
     /// Where panels come from.
     #[arg(long, env = "CHARTOS_SOURCE", value_enum, default_value_t = SourceArg::Grafana)]

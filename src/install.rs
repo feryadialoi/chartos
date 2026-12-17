@@ -1,6 +1,7 @@
-//! `chartos update` and `chartos uninstall`. Updating runs the repo's own install.sh,
-//! so there is one install procedure; both read cargo's install record (`.crates.toml`
-//! in the install root) to learn how chartos was installed.
+//! `chartos update` and `chartos uninstall`. Updating runs the repo's own install.sh, so
+//! there is one install procedure. A release build knows its version (`CHARTOS_VERSION`, set
+//! by the release workflow); a build from source is found in cargo's install record
+//! (`.crates.toml` in its install root) instead.
 
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, IsTerminal, Write};
@@ -8,7 +9,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const INSTALL_SH: &str = "https://raw.githubusercontent.com/feryadialoi/chartos/main/install.sh";
-const LATEST_SHA: &str = "https://api.github.com/repos/feryadialoi/chartos/commits/main";
+const LATEST_RELEASE: &str = "https://api.github.com/repos/feryadialoi/chartos/releases/latest";
+
+/// The release this binary is, or `None` for a build from source.
+pub const RELEASE: Option<&str> = option_env!("CHARTOS_VERSION");
+
+/// `chartos --version`: the release, or the crate version for a build from source.
+pub const VERSION: &str = match RELEASE {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// How the running chartos was installed, from cargo's record.
 #[derive(Debug, PartialEq)]
@@ -57,46 +67,47 @@ fn skill_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-fn latest_sha() -> Result<String> {
+/// The tag of the latest GitHub release, such as `v0.1.3`.
+fn latest_release() -> Result<String> {
     let resp = reqwest::blocking::Client::new()
-        .get(LATEST_SHA)
-        .header("Accept", "application/vnd.github.sha")
+        .get(LATEST_RELEASE)
+        .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "chartos")
         .send()
-        .context("ask GitHub for the latest chartos commit")?;
+        .context("ask GitHub for the latest chartos release")?;
     if !resp.status().is_success() {
-        bail!("GitHub answered {} for the latest chartos commit", resp.status());
+        bail!("GitHub answered {} for the latest chartos release", resp.status());
     }
-    Ok(resp.text()?.trim().to_string())
-}
-
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(7)]
+    let body: serde_json::Value = resp.json().context("read the latest release")?;
+    body["tag_name"].as_str().map(str::to_string).context("the latest release has no tag")
 }
 
 pub fn update(check: bool, force: bool) -> Result<()> {
     let root = install_root()?;
-    let installed = match origin(&root) {
-        Origin::Git(sha) => sha,
-        Origin::Path(path) if !force => {
-            bail!("chartos was built from the checkout {path}; run ./install.sh there, or `chartos update --force` to install from GitHub")
+    let dir = root.join("bin");
+    if root.components().any(|c| c.as_os_str() == "target") {
+        bail!("{} is a build in a target folder; update the installed chartos instead", dir.display());
+    }
+    // A build from source is replaced only when it came from GitHub, or with --force.
+    let installed = match (RELEASE, origin(&root)) {
+        (Some(v), _) => format!("v{v}"),
+        (None, Origin::Git(sha)) => format!("a build of {}", &sha[..sha.len().min(7)]),
+        (None, Origin::Path(path)) if !force => {
+            bail!("chartos was built from the checkout {path}; run ./install.sh there, or `chartos update --force` for the latest release")
         }
-        Origin::Unknown if !force => {
-            bail!("{} is not a cargo install of chartos; install with install.sh, or pass --force", root.display())
-        }
-        _ => String::new(),
+        (None, _) if !force => bail!("this chartos was built from source; `chartos update --force` installs the latest release over it"),
+        (None, _) => "a build from source".to_string(),
     };
-    let latest = latest_sha()?;
+    let latest = latest_release()?;
     if installed == latest && !force {
-        println!("chartos is up to date ({})", short(&latest));
+        println!("chartos is up to date ({latest})");
         return Ok(());
     }
-    let from = if installed.is_empty() { "this build".to_string() } else { short(&installed).to_string() };
     if check {
-        println!("update available: {from} -> {} (run chartos update)", short(&latest));
+        println!("update available: {installed} -> {latest} (run chartos update)");
         return Ok(());
     }
-    println!("updating chartos: {from} -> {}", short(&latest));
+    println!("updating chartos: {installed} -> {latest}");
 
     let script = reqwest::blocking::Client::new()
         .get(INSTALL_SH)
@@ -107,14 +118,13 @@ pub fn update(check: bool, force: bool) -> Result<()> {
         .context("download install.sh")?;
     let mut args = vec!["-s", "--"];
     // Skills are refreshed only where they are already installed.
-    let skills = skill_dirs();
-    if !skills.is_empty() {
+    if !skill_dirs().is_empty() {
         args.push("--skill");
     }
-    // Install into the same root the running chartos came from.
+    // Install over the running chartos, wherever it is.
     let mut sh = Command::new("sh")
         .args(&args)
-        .env("CARGO_INSTALL_ROOT", &root)
+        .env("CHARTOS_INSTALL_DIR", &dir)
         .stdin(Stdio::piped())
         .spawn()
         .context("run sh")?;
@@ -187,6 +197,5 @@ mod tests {
         let path = r#""chartos 0.1.0 (path+file:///Users/x/chartos)" = ["chartos"]"#;
         assert_eq!(parse_origin(path), Origin::Path("/Users/x/chartos".into()));
         assert_eq!(parse_origin("[v1]\n"), Origin::Unknown);
-        assert_eq!(short("30a92f749aa7"), "30a92f7");
     }
 }

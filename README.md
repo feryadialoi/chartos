@@ -1,108 +1,97 @@
 <div align="center">
 
-# ChartOS
+# 📊 ChartOS
 
-**Dashboards in your terminal: Grafana, Claude Code usage, or JSON from any program, drawn as 24-bit text or as real pixels.**
+**Dashboards in the terminal: Grafana, Claude Code usage, or JSON from any program, drawn as real pixels or 24-bit text.**
 
-![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
-![Kitty graphics](https://img.shields.io/badge/kitty%20graphics-pixel%20charts-purple)
+![Release](https://img.shields.io/github/v/release/feryadialoi/chartos?color=61afef)
+![Rust 2024](https://img.shields.io/badge/rust-2024-b7410e?logo=rust)
+![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?logo=apple)
+![Kitty graphics](https://img.shields.io/badge/kitty%20graphics-pixel%20charts-8a63d2)
 
-[Install](#install) · [Sources](#sources) · [Pixel charts](#pixel-charts-kitty-graphics-protocol) · [Usage](#usage) · [Agent skill](#agent-skill)
+[Why ChartOS](#-why-chartos) · [Showcase](#-showcase) · [Install](#-install) · [First steps](#-first-steps) · [Sources](#-sources) · [Pixel charts](#-pixel-charts) · [For AI agents](#-for-ai-agents)
 
-<img src="docs/pixel-charts.png" alt="Histogram, heatmap, time series and stat panels drawn as pixels in Rex" width="900">
+<img src="docs/images/hero.png" alt="Histogram, heatmap, time series and stat panels drawn as pixels in the Rex terminal" width="900">
 
 </div>
 
-## What it does
+## ✨ Why ChartOS
 
-| | |
+Look at a dashboard without leaving the terminal, over SSH too. ChartOS draws one panel per
+pane and refreshes it live, from Grafana, from Claude Code's own usage, or from any script that
+writes JSON.
+
+| Capability | What you get |
 |---|---|
-| 📊 **Four chart types** | Histograms with p50, p95 and p99 markers, heatmaps, time series and big-number stats |
-| 🔌 **Any data** | Grafana dashboards (any datasource Grafana can query), Claude Code token usage and limits, or JSON written by any script |
+| 📊 **Four chart types** | Histograms with p50, p95 and p99 markers, heatmaps, time series and large-number stats with a sparkline |
+| 🔌 **Any data** | Grafana dashboards (any datasource Grafana can query), Claude Code token usage and limits, or JSON from a file or stdin |
 | 🖼️ **Pixels or text** | Anti-aliased pixel charts through the kitty graphics protocol, or 24-bit text charts in any terminal; `g` switches live |
-| ⚡ **Light on the wire** | Only the chart tiles whose pixels changed are re-sent: about 20 KB per refresh instead of the full chart, which matters over SSH |
+| ⚡ **Light on the wire** | Only the chart tiles whose pixels changed are sent again: about 20 KB per refresh for a full-pane histogram |
 | 🔁 **Live** | Panels refresh on a timer; a JSON file is read again on every refresh, so a script that rewrites it gives a live chart |
-| 🤖 **Agent skill** | Teaches Claude Code, Codex, OpenCode and Pi to chart numbers instead of writing plotting scripts |
+| 🤖 **Made for agents** | An agent skill teaches Claude Code, Codex, OpenCode and Pi to chart numbers instead of writing plotting scripts |
 
-## Install
+## 📸 Showcase
 
-Requires Rust (`cargo`).
+<table>
+<tr>
+<td width="50%"><img src="docs/images/histogram.png" alt="Latency histogram"><br><b>Histogram.</b> Prometheus <code>le</code> buckets as bars, colored by latency, with p50, p95 and p99 markers and the quantiles in the footer.</td>
+<td width="50%"><img src="docs/images/heatmap.png" alt="Latency heatmap"><br><b>Heatmap.</b> Buckets over time, one pixel rect per sample, square-root scaled so the slow tail stays visible.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/timeseries.png" alt="Latency quantiles over time"><br><b>Time series.</b> Anti-aliased lines over a soft fill, grid lines at the labelled values, a legend on top.</td>
+<td width="50%"><img src="docs/images/stat.png" alt="p99 latency stat"><br><b>Stat.</b> The latest value in large type with its unit, and a filled sparkline of the range.</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/images/text-histogram.png" alt="The histogram drawn as text" width="50%"><br><b>Text when there are no pixels.</b> In a terminal without the kitty graphics protocol, the same panel in eighth blocks and 24-bit color. <code>g</code> switches between the two.</td>
+</tr>
+</table>
+
+## 🚀 Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/feryadialoi/chartos/main/install.sh | sh
 ```
 
-| Flag | Effect |
+This installs a prebuilt binary (macOS and Linux, arm64 and x86_64, checked against its SHA-256
+sum) into the folder chartos is already in, or `~/.local/bin`. Add `--skill` for the agent skill.
+
+`chartos update` installs the latest release the same way when it is newer than yours (`--check`
+only says whether there is one), and refreshes the agent skill where it is installed.
+
+`chartos uninstall` removes it again: the binary and the skill folders. It lists what it removes
+and asks first (`--yes` skips the question).
+
+| Option (`sh -s -- ...`) | Does |
 |---|---|
-| `--skill` | Also install the agent skill to `~/.claude/skills/chartos` (Claude Code) and `~/.agents/skills/chartos` (Codex, OpenCode, Pi and other agents that read `~/.agents/skills`) |
+| `--skill` | Also install the agent skill to `~/.claude/skills/chartos` (Claude Code) and `~/.agents/skills/chartos` (Codex, OpenCode, Pi) |
 | `--skill-only` | Install only the agent skill |
-| `--ref REF` | Install from a branch or tag instead of `main` |
+| `--build` | Build `main` from source with cargo instead of downloading a binary |
+| `--dir DIR` | Install into DIR (or set `CHARTOS_INSTALL_DIR`) |
 
-Pass flags with `sh -s --`, for example `... | sh -s -- --skill`. From a clone, `./install.sh` builds the local checkout.
+From a clone, `./install.sh` builds the local checkout.
 
-### Update and uninstall
-
-```sh
-chartos update            # install the latest main from GitHub, and refresh installed skills
-chartos update --check    # only say whether a newer version exists
-chartos uninstall         # remove chartos and its skills, after asking (--yes to skip)
-```
-
-`chartos update` compares the commit cargo recorded at install time with the latest commit on `main`, and when they differ runs `install.sh` into the same install root. Skills are refreshed only if a skill folder already exists. A chartos built from a local checkout is not replaced unless you pass `--force`.
-
-`chartos uninstall` lists what it removes first: the binary (through `cargo uninstall`, so cargo's record is cleaned too) and the skill folders in `~/.claude/skills/chartos` and `~/.agents/skills/chartos`.
-
-## Agent skill
-
-`skills/chartos/SKILL.md` teaches a coding agent (Claude Code and others that read `SKILL.md`) how to find panels, take `--once` snapshots instead of blocking on the live view, report quantiles from the footer, and chart its own numbers through `--source json`.
-
-## Quick start
-
-Requires Rust (edition 2024) and Docker for the local stack.
+## 👣 First steps
 
 ```sh
-# 1. Local Grafana + Prometheus + synthetic latency data
-cd dev && docker compose up -d && cd ..
-
-# 2. Read-only service account token, saved to dev/.grafana-token (gitignored)
-dev/token.sh > dev/.grafana-token
-
-# 3. Build and run
-cargo build --release
-./target/release/chartos --token-file dev/.grafana-token panels chartos-dev
-./target/release/chartos --token-file dev/.grafana-token panel chartos-dev 5
+chartos --source claude panels usage          # list the panels of a dashboard
+chartos --source claude panel usage 3         # draw one, refreshing live
+chartos panel <grafana-dashboard-uid> 5 --once  # one frame below the prompt, then exit
 ```
 
-## Usage
+| Key | Does |
+|---|---|
+| `r` | Refresh now |
+| `t` | Dark or light colors |
+| `g` | Pixel or text chart (when the terminal supports pixels) |
+| `q`, `Esc` | Quit |
 
-```
-chartos [--source grafana|claude|json] [--render auto|kitty|text] [--theme auto|dark|light] <command>
+To view a whole dashboard, run one `chartos panel` per terminal pane.
 
-chartos panels <dashboard>                     List panels: id, type, title
-chartos panel <dashboard> <panel-id>           Draw one panel, refreshing live
-    --from now-30m      Start of the time range (any Grafana time string)
-    --to now            End of the time range
-    --refresh 10s       Refresh interval: ms, s, m or h
-    --once              Draw one frame below the prompt and exit
-chartos update [--check] [--force]             Install the latest version
-chartos uninstall [--yes]                      Remove chartos and its skills
-```
+## 🔌 Sources
 
-| Option | Environment | Default |
+| `--source` | Dashboard argument | Data |
 |---|---|---|
-| `--source grafana\|claude\|json` | `CHARTOS_SOURCE` | `grafana` |
-| `--url` | `GRAFANA_URL` | `http://localhost:3000` |
-| `--token` | `GRAFANA_TOKEN` | none |
-| `--theme auto\|dark\|light` | `CHARTOS_THEME` | `auto` |
-| `--render auto\|kitty\|text` | `CHARTOS_RENDER` | `auto` |
-
-Keys in the live view: `r` refreshes now, `t` switches between dark and light colors, `g` switches between pixel and text charts (shown when the terminal supports pixels), `q` or `Esc` quits.
-
-## Sources
-
-| Source | Dashboard argument | Data |
-|---|---|---|
-| `grafana` | the dashboard uid | Each panel's queries run through Grafana (`/api/ds/query`), so any Grafana datasource works |
+| `grafana` (default) | the dashboard uid, the part of the URL after `/d/` | Each panel's queries run through Grafana (`/api/ds/query`), so any Grafana datasource works. Needs a service account token (Viewer is enough) in `GRAFANA_TOKEN`, `--token` or `--token-file` |
 | `claude` | `usage` | Claude Code token usage from `~/.claude/projects` transcripts, and the 5 hour and weekly limits |
 | `json` | a file path, or `-` for stdin | Any program's numbers; the file is read again on every refresh |
 
@@ -132,39 +121,50 @@ echo '{"buckets": {"10": 3, "50": 12, "+Inf": 2}}' | chartos --source json panel
 - The data decides the time range; `--from` and `--to` are not applied.
 - To chart live data, have a script rewrite the file, writing to a temporary file and renaming it so a refresh never reads half a file. Stdin is read once.
 
-## Pixel charts (kitty graphics protocol)
+## 🧩 Pixel charts
 
-In a terminal that speaks the kitty graphics protocol with Unicode placeholders (tested in Rex), charts are drawn as pixels: anti-aliased lines, bars at pixel height, one heatmap rect per sample. With `--render auto` ChartOS asks the terminal at startup and falls back to text charts when it does not answer; `--render kitty` fails instead.
+In a terminal that speaks the kitty graphics protocol with Unicode placeholders (tested in Rex),
+charts are drawn as pixels: anti-aliased lines, bars at pixel height, one heatmap rect per sample.
+With `--render auto` ChartOS asks the terminal at startup and falls back to text charts when it
+does not answer; `--render kitty` fails instead.
 
-Only the chart is an image. The border, title, footer, counts and axis labels stay text in the terminal's own font.
+Only the chart is an image. The border, title, footer, counts and axis labels stay text in the
+terminal's own font, so a captured pane still shows the numbers.
 
-The chart is cut into tiles of 24 cells by one row, shown through kitty Unicode placeholders. A refresh re-sends only the tiles whose pixels changed, and a redraw with unchanged data sends nothing. On the dev stack a 91x67 cell histogram costs about 190 KB on its first frame and about 20 KB per refresh.
+The chart is cut into tiles of 24 cells by one row, shown through kitty Unicode placeholders. A
+refresh sends only the tiles whose pixels changed, and a redraw with unchanged data sends
+nothing. On the dev stack a 91x67 cell histogram costs about 190 KB on its first frame and about
+20 KB per refresh.
 
-| Environment | Effect |
+## 📈 Panel types
+
+| Panel type | Drawn as |
 |---|---|
-| `CHARTOS_CELL_SIZE=WxH` | Cell size in pixels, for terminals that report none or a wrong one |
-| `CHARTOS_KITTY_TRANSFER=file` | Send tiles through temporary files instead of inline (local terminals only) |
-| `CHARTOS_KITTY_LOG=PATH` | Append tiles and bytes sent per frame |
-| `CHARTOS_FONT=PATH` | Font for the stat panel's large digits (default SF Pro, Helvetica or DejaVu Sans) |
-
-To view a whole dashboard, run one `chartos panel` per terminal pane.
-
-## Panel support
-
-| Grafana panel type | Drawn as |
-|---|---|
-| `bargauge`, `histogram` | Bars from Prometheus `le` buckets, with p50, p95 and p99 markers |
-| `heatmap` | Time by bucket grid, two pixels per cell (`▀` with separate fg and bg colors) |
+| `histogram`, `bargauge` | Bars from Prometheus `le` buckets, with p50, p95 and p99 markers |
+| `heatmap` | Time by bucket grid: one pixel rect per sample, or two per cell (`▀`) as text |
 | `stat`, `gauge` | Large digits with a filled sparkline |
-| `timeseries`, `graph` | Braille line chart with a legend |
+| `timeseries`, `graph` | Lines with a legend: anti-aliased pixels, or braille as text |
 
 Other panel types show "not supported yet".
 
-Histogram and heatmap panels need queries that return classic Prometheus buckets, for example `sum by (le) (increase(x_bucket[5m]))`. ChartOS turns the cumulative counts into per-bucket counts. Quantiles use the same interpolation as PromQL `histogram_quantile`.
+Histogram and heatmap panels need classic Prometheus buckets, for example
+`sum by (le) (increase(x_bucket[5m]))`. ChartOS turns the cumulative counts into per-bucket
+counts, and quantiles use the same interpolation as PromQL `histogram_quantile`.
 
-Units: `s` and `reqps` are formatted. If a panel sets no unit and its query mentions `_seconds`, seconds are assumed.
+Units: `s`, `percent`, `reqps` and `short` are formatted. If a Grafana panel sets no unit and its
+query mentions `_seconds`, seconds are assumed.
 
-## Color
+## 🤖 For AI agents
+
+`skills/chartos/SKILL.md` teaches a coding agent how to find panels, run the live view in a
+separate pane instead of blocking its own shell, take `--once` snapshots, report quantiles from
+the footer, and chart its own numbers (benchmarks, build times, counts) through
+`--source json` instead of writing a plotting script. Install it with `--skill`.
+
+Pixel charts are images, so a captured pane shows placeholder characters where the chart is;
+`--render text` gives an agent a chart it can read.
+
+## 🎨 Color
 
 All colors are 24-bit when `COLORTERM` is `truecolor` or `24bit`. Otherwise each color is mapped to the nearest entry in the 256-color palette.
 
@@ -174,7 +174,39 @@ There are dark and light palettes. With `--theme auto` ChartOS asks the terminal
 - Heatmap: plasma gradient on dark, yellow to dark red on light, square-root scaled so sparse slow buckets stay visible.
 - Series: Grafana's classic palette order, darker shades on light.
 
-## Local dev stack
+## 🔧 Settings
+
+| Option | Environment | Default |
+|---|---|---|
+| `--source grafana\|claude\|json` | `CHARTOS_SOURCE` | `grafana` |
+| `--render auto\|kitty\|text` | `CHARTOS_RENDER` | `auto` |
+| `--theme auto\|dark\|light` | `CHARTOS_THEME` | `auto` |
+| `--url` | `GRAFANA_URL` | `http://localhost:3000` |
+| `--token` | `GRAFANA_TOKEN` | none |
+| `--claude-dir` | `CLAUDE_CONFIG_DIR` | `~/.claude` |
+
+| Environment | Effect |
+|---|---|
+| `CHARTOS_CELL_SIZE=WxH` | Cell size in pixels, for terminals that report none or a wrong one |
+| `CHARTOS_KITTY_TRANSFER=file` | Send tiles through temporary files instead of inline (local terminals only) |
+| `CHARTOS_KITTY_LOG=PATH` | Append tiles and bytes sent per frame |
+| `CHARTOS_FONT=PATH` | Font for the stat panel's large digits (default SF Pro, Helvetica or DejaVu Sans) |
+
+`chartos panel` also takes `--from now-30m`, `--to now` (Grafana time strings), `--refresh 10s`
+(ms, s, m or h) and `--once`.
+
+## 🛠️ Development
+
+```sh
+cargo test
+cargo clippy --all-targets
+```
+
+Every push to `main` is released by `.github/workflows/release.yml`: the tests and the builds
+of the four binaries run side by side, and the next patch version is published with its binaries. Nobody tags
+by hand; bump `version` in `Cargo.toml` to start a new minor or major line.
+
+### Local dev stack
 
 `dev/` holds a Docker Compose project, `chartos-dev`:
 
@@ -188,7 +220,13 @@ The demo exporter simulates about 60 requests per second over three routes with 
 
 Stop the stack with `docker compose down` from `dev/`.
 
-## Code layout
+```sh
+cd dev && docker compose up -d && cd ..
+dev/token.sh > dev/.grafana-token        # read-only service account token (gitignored)
+cargo run -- --token-file dev/.grafana-token panel chartos-dev 5
+```
+
+### Code layout
 
 | File | Purpose |
 |---|---|
@@ -203,14 +241,7 @@ Stop the stack with `docker compose down` from `dev/`.
 | `src/color.rs` | Gradients, palette, 256-color fallback |
 | `tests/fixtures/` | Real Grafana responses used by unit tests |
 
-## Development
-
-```sh
-cargo test
-cargo clippy --all-targets
-```
-
-## Not done yet
+## 🗺️ Not done yet
 
 - One command that lays out a whole dashboard using Grafana's grid positions
 - Dashboard template variables
